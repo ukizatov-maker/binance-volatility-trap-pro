@@ -1,15 +1,24 @@
 import os,time,threading,statistics,concurrent.futures
 from flask import Flask,jsonify,render_template_string
-import requests
+import requests,re
+ban_until=1798678136.091
+api_lock=threading.Lock()
 app=Flask(__name__)
 BASE='https://fapi.binance.com'
 state={'rows':[],'journal':[],'status':'Запуск','done':0,'total':0,'errors':0,'updated':0}
 seen=set()
 state.update(diagnostics=[],volatile=[])
 def get(path,**params):
- r=requests.get(BASE+path,params=params,timeout=10)
- if not r.ok: raise RuntimeError(str(r.status_code)+' '+r.text[:180])
- return r.json()
+ global ban_until
+ with api_lock:
+  if time.time()<ban_until:raise RuntimeError('REST paused until '+time.strftime('%Y-%m-%d %H:%M:%S UTC',time.gmtime(ban_until)))
+  time.sleep(.35)
+  r=requests.get(BASE+path,params=params,timeout=10)
+  if r.status_code in (418,429):
+   m=re.search(r'banned until (\d+)',r.text)
+   ban_until=max(time.time()+300,int(m.group(1))/1000 if m else 0)
+  if not r.ok: raise RuntimeError(str(r.status_code)+' '+r.text[:180])
+  return r.json()
 def scan(s):
  k=get('/fapi/v1/klines',symbol=s,interval='5m',limit=101)
  k=[x for x in k if x[6]<time.time()*1000][-100:]
@@ -72,13 +81,13 @@ def loop():
   except Exception as e:
    state.update(status='Ошибка Binance: '+str(e),rows=[],diagnostics=[str(e)])
    print('BINANCE ERROR',str(e),flush=True)
-  time.sleep(max(1,30-(time.time()-start)))
+  time.sleep(max(1,30-(time.time()-start),min(300,ban_until-time.time())))
 @app.route('/healthz')
 def health():return 'ok'
 @app.route('/api')
 def api():return jsonify(state)
 @app.route('/')
-def home():return render_template_string("""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VOLATILITY TRAP PRO</title><style>body{background:#10151c;color:#e7edf4;font:15px system-ui;margin:18px}h1{font-size:23px;color:#f3ba2f}article{background:#1b2530;border:1px solid #344454;border-radius:12px;padding:15px;margin:10px 0}a{color:#f3ba2f}small{color:#aab9ca}button{background:#273646;color:white;padding:10px;border:0;border-radius:8px;margin:4px}</style><h1>BINANCE VOLATILITY TRAP PRO V1.3</h1><p>5m · ≥3% · ≥3 отскока · x3 · ручная торговля</p><p id="status"></p><small>Цены закрытых свечей, не тиковые. Оценка не вероятность. Журнал текущего сеанса; при перезапуске сервера сбрасывается.</small><div><button onclick="mode='ALL';draw()">Все</button><button onclick="mode='LONG';draw()">LONG</button><button onclick="mode='SHORT';draw()">SHORT</button><button onclick="mode='J';draw()">Журнал</button></div><details open><summary>Диагностика и волатильные токены (не сигналы)</summary><pre id="diag" style="white-space:pre-wrap"></pre></details><main id="rows"></main><script>let mode='ALL',data={rows:[],journal:[]};const fmt=x=>Number(x).toPrecision(7);function draw(){document.getElementById('rows').innerHTML=(mode==='J'?data.journal:data.rows.filter(x=>mode==='ALL'||x.side===mode)).map(x=>'<article><b><a target="_blank" rel="noopener" href="https://www.binance.com/en/futures/'+x.symbol+'">'+x.symbol+'</a> · <span style="color:'+(x.side==='LONG'?'#44d99a':'#ff7777')+'">'+x.side+'</span> · '+x.score+'/100</b><p>'+(x.confirmed?'Отскок подтвержден свечой':'Наблюдение — не вход')+' · '+x.touches+' касаний · '+x.width+'%</p>Цена: '+fmt(x.price)+'<br>Уровень: '+fmt(x.level)+'<br>SL: '+fmt(x.stop)+' · TP: '+fmt(x.target)+'<br>R/R: '+x.rr+' · ATR: '+x.atr+'%<br>Окно: '+x.window+' свечей</article>').join('')||'<p>Нет подходящих сигналов.</p>'}async function tick(){try{data=await(await fetch('/api',{cache:'no-store'})).json();document.getElementById('status').textContent=data.status+' · '+data.done+'/'+data.total+' · ошибок '+data.errors+' · '+(data.updated?new Date(data.updated*1000).toLocaleString('ru',{timeZone:'Europe/Minsk'}):'нет данных')+(Date.now()/1000-data.updated>90?' · данные устарели':'');document.getElementById('diag').textContent=(data.diagnostics||[]).join('\\n')+'\\n'+(data.volatile||[]).sort((a,b)=>b.width-a.width).slice(0,40).map(x=>x.symbol+' · '+x.width+'% · '+fmt(x.price)).join('\\n');draw()}catch(e){document.getElementById('status').textContent='Нет связи с сервером'}}tick();setInterval(tick,3000)</script></html>""")
+def home():return render_template_string("""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VOLATILITY TRAP PRO</title><style>body{background:#10151c;color:#e7edf4;font:15px system-ui;margin:18px}h1{font-size:23px;color:#f3ba2f}article{background:#1b2530;border:1px solid #344454;border-radius:12px;padding:15px;margin:10px 0}a{color:#f3ba2f}small{color:#aab9ca}button{background:#273646;color:white;padding:10px;border:0;border-radius:8px;margin:4px}</style><h1>BINANCE VOLATILITY TRAP PRO V1.4</h1><p>5m · ≥3% · ≥3 отскока · x3 · ручная торговля</p><p id="status"></p><small>Цены закрытых свечей, не тиковые. Оценка не вероятность. Журнал текущего сеанса; при перезапуске сервера сбрасывается.</small><div><button onclick="mode='ALL';draw()">Все</button><button onclick="mode='LONG';draw()">LONG</button><button onclick="mode='SHORT';draw()">SHORT</button><button onclick="mode='J';draw()">Журнал</button></div><details open><summary>Диагностика и волатильные токены (не сигналы)</summary><pre id="diag" style="white-space:pre-wrap"></pre></details><main id="rows"></main><script>let mode='ALL',data={rows:[],journal:[]};const fmt=x=>Number(x).toPrecision(7);function draw(){document.getElementById('rows').innerHTML=(mode==='J'?data.journal:data.rows.filter(x=>mode==='ALL'||x.side===mode)).map(x=>'<article><b><a target="_blank" rel="noopener" href="https://www.binance.com/en/futures/'+x.symbol+'">'+x.symbol+'</a> · <span style="color:'+(x.side==='LONG'?'#44d99a':'#ff7777')+'">'+x.side+'</span> · '+x.score+'/100</b><p>'+(x.confirmed?'Отскок подтвержден свечой':'Наблюдение — не вход')+' · '+x.touches+' касаний · '+x.width+'%</p>Цена: '+fmt(x.price)+'<br>Уровень: '+fmt(x.level)+'<br>SL: '+fmt(x.stop)+' · TP: '+fmt(x.target)+'<br>R/R: '+x.rr+' · ATR: '+x.atr+'%<br>Окно: '+x.window+' свечей</article>').join('')||'<p>Нет подходящих сигналов.</p>'}async function tick(){try{data=await(await fetch('/api',{cache:'no-store'})).json();document.getElementById('status').textContent=data.status+' · '+data.done+'/'+data.total+' · ошибок '+data.errors+' · '+(data.updated?new Date(data.updated*1000).toLocaleString('ru',{timeZone:'Europe/Minsk'}):'нет данных')+(Date.now()/1000-data.updated>90?' · данные устарели':'');document.getElementById('diag').textContent=(data.diagnostics||[]).join('\\n')+'\\n'+(data.volatile||[]).sort((a,b)=>b.width-a.width).slice(0,40).map(x=>x.symbol+' · '+x.width+'% · '+fmt(x.price)).join('\\n');draw()}catch(e){document.getElementById('status').textContent='Нет связи с сервером'}}tick();setInterval(tick,3000)</script></html>""")
 worker_lock=threading.Lock()
 worker=None
 def ensure_worker():
