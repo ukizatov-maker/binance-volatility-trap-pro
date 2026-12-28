@@ -39,19 +39,24 @@ def scan(s):
   if width<3:continue
   trend=abs(c[-1]-c[-n])/max(sum(abs(c[i]-c[i-1]) for i in range(len(c)-n+1,len(c))),1e-12)
   tol=min(atr*1.1,(hi-lo)*.20)
-  for side,level,arr in [('LONG',lo,l),('SHORT',hi,h)]:
+  levels=[]
+  for side,arr in [('LONG',l),('SHORT',h)]:
+   pivots=[arr[i] for i in range(len(c)-n+1,len(c)-1) if (arr[i]<=min(arr[i-1],arr[i+1]) if side=='LONG' else arr[i]>=max(arr[i-1],arr[i+1]))]
+   for level in pivots:
+    if (side=='LONG' and level<=lo+(hi-lo)*.4) or (side=='SHORT' and level>=hi-(hi-lo)*.4):levels.append((side,level,arr))
+  for side,level,arr in levels:
    touches=[]
    for i in range(len(c)-n+1,len(c)-1):
-    if abs(arr[i]-level)<=tol and (not touches or i-touches[-1]>=3 and any(abs(v-level)>(hi-lo)*.3 for v in c[touches[-1]+1:i])):
+    if abs(arr[i]-level)<=tol and (not touches or i-touches[-1]>=3 and any(abs(v-level)>max(tol*1.5,(hi-lo)*.12) for v in c[touches[-1]+1:i])):
      touches.append(i)
    if len(touches)<3:continue
    confirmed=(c[-1]>c[-2] and l[-1]<=level+tol) if side=='LONG' else (c[-1]<c[-2] and h[-1]>=level-tol)
    stop=level-atr*.5 if side=='LONG' else level+atr*.5
    target=hi-tol if side=='LONG' else lo+tol
    risk=abs(p-stop)+p*.0015;reward=abs(target-p)-p*.0015
-   confirmed=confirmed and reward/risk>=2 and trend<=.4 and abs(p-level)<=(hi-lo)*.25
+   confirmed=confirmed and (p>stop if side=='LONG' else p<stop) and reward/risk>=2 and trend<=.4 and abs(p-level)<=(hi-lo)*.25
    out.append(dict(symbol=s,side=side,price=p,level=level,stop=stop,target=target,rr=round(reward/risk,2),width=round(width,2),touches=len(touches),atr=round(atr/p*100,2),confirmed=confirmed,window=n,stamp=k[-1][6],score=min(99,40+len(touches)*8+int(width)+int(confirmed)*10)))
- return sorted(out,key=lambda x:(x['confirmed'],x['score']),reverse=True)[:2]
+ return [max([x for x in out if x['side']==side],key=lambda x:(x['confirmed'],x['score'])) for side in ('LONG','SHORT') if any(x['side']==side for x in out)]
 def loop():
  while True:
   start=time.time()
@@ -91,7 +96,7 @@ def health():return 'ok'
 @app.route('/api')
 def api():return jsonify(state)
 @app.route('/')
-def home():return render_template_string("""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VOLATILITY TRAP PRO</title><style>body{background:#10151c;color:#e7edf4;font:15px system-ui;margin:18px}h1{font-size:23px;color:#f3ba2f}article{background:#1b2530;border:1px solid #344454;border-radius:12px;padding:15px;margin:10px 0}a{color:#f3ba2f}small{color:#aab9ca}button{background:#273646;color:white;padding:10px;border:0;border-radius:8px;margin:4px}</style><h1>MEXC VOLATILITY TRAP PRO V2.0</h1><p>5m · ≥3% · ≥3 отскока · x3 · ручная торговля</p><p id="status"></p><small>Цены закрытых свечей, не тиковые. Оценка не вероятность. Журнал текущего сеанса; при перезапуске сервера сбрасывается.</small><div><button onclick="mode='ALL';draw()">Все</button><button onclick="mode='LONG';draw()">LONG</button><button onclick="mode='SHORT';draw()">SHORT</button><button onclick="mode='J';draw()">Журнал</button></div><details open><summary>Диагностика и волатильные токены (не сигналы)</summary><pre id="diag" style="white-space:pre-wrap"></pre></details><main id="rows"></main><script>let mode='ALL',data={rows:[],journal:[]};const fmt=x=>Number(x).toPrecision(7);function draw(){document.getElementById('rows').innerHTML=(mode==='J'?data.journal:data.rows.filter(x=>mode==='ALL'||x.side===mode)).map(x=>'<article><b><a target="_blank" rel="noopener" href="https://www.mexc.com/futures/'+x.symbol+'">'+x.symbol+'</a> · <span style="color:'+(x.side==='LONG'?'#44d99a':'#ff7777')+'">'+x.side+'</span> · '+x.score+'/100</b><p>'+(x.confirmed?'Отскок подтвержден свечой':'Наблюдение — не вход')+' · '+x.touches+' касаний · '+x.width+'%</p>Цена: '+fmt(x.price)+'<br>Уровень: '+fmt(x.level)+'<br>SL: '+fmt(x.stop)+' · TP: '+fmt(x.target)+'<br>R/R: '+x.rr+' · ATR: '+x.atr+'%<br>Окно: '+x.window+' свечей</article>').join('')||'<p>Нет подходящих сигналов.</p>'}async function tick(){try{data=await(await fetch('/api',{cache:'no-store'})).json();document.getElementById('status').textContent=data.status+' · '+data.done+'/'+data.total+' · ошибок '+data.errors+' · '+(data.updated?new Date(data.updated*1000).toLocaleString('ru',{timeZone:'Europe/Minsk'}):'нет данных')+(Date.now()/1000-data.updated>90?' · данные устарели':'');document.getElementById('diag').textContent=(data.diagnostics||[]).join('\\n')+'\\n'+(data.volatile||[]).sort((a,b)=>b.width-a.width).slice(0,40).map(x=>x.symbol+' · '+x.width+'% · '+fmt(x.price)).join('\\n');draw()}catch(e){document.getElementById('status').textContent='Нет связи с сервером'}}tick();setInterval(tick,3000)</script></html>""")
+def home():return render_template_string("""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VOLATILITY TRAP PRO</title><style>body{background:#10151c;color:#e7edf4;font:15px system-ui;margin:18px}h1{font-size:23px;color:#f3ba2f}article{background:#1b2530;border:1px solid #344454;border-radius:12px;padding:15px;margin:10px 0}a{color:#f3ba2f}small{color:#aab9ca}button{background:#273646;color:white;padding:10px;border:0;border-radius:8px;margin:4px}</style><h1>MEXC VOLATILITY TRAP PRO V2.1</h1><p>5m · ≥3% · ≥3 отскока · x3 · ручная торговля</p><p id="status"></p><small>Цены закрытых свечей, не тиковые. Оценка не вероятность. Журнал текущего сеанса; при перезапуске сервера сбрасывается.</small><div><button onclick="mode='ALL';draw()">Все</button><button onclick="mode='LONG';draw()">LONG</button><button onclick="mode='SHORT';draw()">SHORT</button><button onclick="mode='J';draw()">Журнал</button></div><details open><summary>Диагностика и волатильные токены (не сигналы)</summary><pre id="diag" style="white-space:pre-wrap"></pre></details><main id="rows"></main><script>let mode='ALL',data={rows:[],journal:[]};const fmt=x=>Number(x).toPrecision(7);function draw(){document.getElementById('rows').innerHTML=(mode==='J'?data.journal:data.rows.filter(x=>mode==='ALL'||x.side===mode)).map(x=>'<article><b><a target="_blank" rel="noopener" href="https://www.mexc.com/futures/'+x.symbol+'">'+x.symbol+'</a> · <span style="color:'+(x.side==='LONG'?'#44d99a':'#ff7777')+'">'+x.side+'</span> · '+x.score+'/100</b><p>'+(x.confirmed?'Отскок подтвержден свечой':'Наблюдение — не вход')+' · '+x.touches+' касаний · '+x.width+'%</p>Цена: '+fmt(x.price)+'<br>Уровень: '+fmt(x.level)+'<br>SL: '+fmt(x.stop)+' · TP: '+fmt(x.target)+'<br>R/R: '+x.rr+' · ATR: '+x.atr+'%<br>Окно: '+x.window+' свечей</article>').join('')||'<p>Нет подходящих сигналов.</p>'}async function tick(){try{data=await(await fetch('/api',{cache:'no-store'})).json();document.getElementById('status').textContent=data.status+' · '+data.done+'/'+data.total+' · ошибок '+data.errors+' · '+(data.updated?new Date(data.updated*1000).toLocaleString('ru',{timeZone:'Europe/Minsk'}):'нет данных')+(Date.now()/1000-data.updated>90?' · данные устарели':'');document.getElementById('diag').textContent=(data.diagnostics||[]).join('\\n')+'\\n'+(data.volatile||[]).sort((a,b)=>b.width-a.width).slice(0,40).map(x=>x.symbol+' · '+x.width+'% · '+fmt(x.price)).join('\\n');draw()}catch(e){document.getElementById('status').textContent='Нет связи с сервером'}}tick();setInterval(tick,3000)</script></html>""")
 worker_lock=threading.Lock()
 worker=None
 def ensure_worker():
